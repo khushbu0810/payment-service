@@ -10,9 +10,11 @@ import com.example.payment_service.dto.client.CustomerDto;
 import com.example.payment_service.dto.client.MerchantDto;
 import com.example.payment_service.entity.Payment;
 import com.example.payment_service.entity.PaymentStatus;
+import com.example.payment_service.event.PaymentCreatedEvent;
 import com.example.payment_service.exception.ResourceNotFoundException;
 import com.example.payment_service.factory.PaymentStrategyFactory;
 import com.example.payment_service.mapper.PaymentMapper;
+import com.example.payment_service.producer.PaymentProducer;
 import com.example.payment_service.repository.PaymentRepository;
 import com.example.payment_service.specification.PaymentSpecification;
 import com.example.payment_service.strategy.PaymentStrategy;
@@ -39,6 +41,8 @@ public class PaymentServiceImpl implements PaymentService {
 
     private final PaymentStrategyFactory paymentStrategyFactory;
 
+    private final PaymentProducer paymentProducer;
+
     private String generatePaymentId() {
         long count = paymentRepository.count() + 1;
         return String.format("PAY%06d", count);
@@ -47,7 +51,7 @@ public class PaymentServiceImpl implements PaymentService {
     @Override
     public PaymentResponse makePayment(PaymentRequest request) {
 
-        log.info("Processing payment");
+        log.info("Initiating payment for customer {}", request.getCustomerId());
 
         //Validating Customer
         CustomerDto customer = customerClient.getCustomer(
@@ -75,7 +79,20 @@ public class PaymentServiceImpl implements PaymentService {
 
         Payment saved = paymentRepository.save(payment);
 
-        log.info("Payment {} created", saved.getPaymentId());
+        log.info("Payment {} saved successfully", saved.getPaymentId());
+
+        //creating event
+        PaymentCreatedEvent event = PaymentCreatedEvent.builder()
+                .paymentId(saved.getPaymentId())
+                .customerId(saved.getCustomerId())
+                .merchantId(saved.getMerchantId())
+                .amount(saved.getAmount())
+                .paymentMethod(saved.getPaymentMethod())
+                .build();
+
+        paymentProducer.publishPaymentCreated(event);
+
+        log.info("Payment event published for {}", saved.getPaymentId());
 
         return PaymentMapper.toResponse(saved);
     }
